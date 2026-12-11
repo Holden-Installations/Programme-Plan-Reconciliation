@@ -1,12 +1,12 @@
 /* Plan Reconciliation — prc-monday-api.js
- * monday API calls with retries and API version fallback, and saved settings
+ * monday API calls (fixed API version) with retries, and saved settings
  * (monday instance storage, falling back to this browser).
  */
 'use strict';
 
 // ---------- monday API
-let apiVersion;
-const VERSION_FALLBACKS = ['2026-01', '2025-10', '2025-07'];
+// Fixed to match the n8n workflows (handover doc Section 9.1). No fallback to older versions.
+const API_VERSION = '2026-07';
 function retrySeconds(res, thrown) {
   let s = 0;
   const scan = o => { if (!o) return; for (const e of (o.errors || [])) if (e && e.extensions && e.extensions.retry_in_seconds) s = Number(e.extensions.retry_in_seconds); };
@@ -25,11 +25,11 @@ function hintFor(text) {
 }
 async function gql(query, variables, label) {
   if (!monday) throw new AppError('The monday SDK is not available.', { hint: 'Open this page as a board view inside monday.' });
-  let vTried = 0, last = '';
+  let last = '';
   for (let attempt = 0; attempt < 6; attempt++) {
     const opts = {};
     if (variables) opts.variables = variables;
-    if (apiVersion) opts.apiVersion = apiVersion;
+    opts.apiVersion = API_VERSION;
     const t0 = Date.now();
     let res, thrown;
     try { res = await withTimeout(monday.api(query, opts), 60000, label); } catch (e) { thrown = e; }
@@ -40,7 +40,6 @@ async function gql(query, variables, label) {
     log('warn', `${label}: failed after ${ms} ms: ${last}`);
     const retry = retrySeconds(res, thrown);
     if (retry) { log('info', `${label}: waiting ${retry + 1} seconds before trying again.`); await sleep((retry + 1) * 1000); continue; }
-    if (/api.?version/i.test(last) && vTried < VERSION_FALLBACKS.length) { apiVersion = VERSION_FALLBACKS[vTried++]; log('info', `Trying API version ${apiVersion}.`); continue; }
     const msg = errs.map(e => (e && e.message) ? e.message : (typeof e === 'string' ? e : JSON.stringify(e))).join(' | ');
     throw new AppError(`${label} failed. ${msg.slice(0, 400)}`, { hint: hintFor(last), detail: last });
   }

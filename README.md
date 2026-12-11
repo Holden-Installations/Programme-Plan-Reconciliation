@@ -12,8 +12,9 @@ from your computer, and can download the differences as a CSV report.
   screen, the CSV report and the comparison results were identical.
 - **Known issue in the live app:** on load it stops with "Reading the board columns failed. Graphql validation
   errors". monday rejects the first query (`fetchBoardMeta` in `js/prc-board.js`). The full monday error is
-  under *Details* on that screen or in *Download log*; that text is needed to fix it. The app sends no API
-  version, so it uses the account default; a change to that default is the most likely cause.
+  under *Details* on that screen or in *Download log*; that text is needed to fix it. The live app sends no API
+  version, so it uses the account default; a change to that default is the most likely cause. This repository
+  now sends a fixed version (2026-07, see below), so check whether the error remains after the next deploy.
 - Not deployed from this repo yet: waiting for collaborator access to the monday app.
 
 ## Files
@@ -24,7 +25,7 @@ from your computer, and can download the differences as a CSV report.
 | `css/prc-styles.css` | All styles |
 | `js/vendor/monday-sdk-js-0.5.9.min.js` | The monday SDK, exactly as bundled in the deployed app |
 | `js/prc-core.js` | App name and version, screen state, small helpers |
-| `js/prc-monday-api.js` | monday API calls (retries, API version fallback) and saved settings |
+| `js/prc-monday-api.js` | monday API calls (fixed API version, retries) and saved settings |
 | `js/prc-settings.js` | Column mapping, what to compare, column auto-detection |
 | `js/prc-board.js` | Board and items, the linked Projects item, downloading the XML file |
 | `js/prc-plan-xml.js` | Reading the MS Project XML export |
@@ -36,6 +37,15 @@ from your computer, and can download the differences as a CSV report.
 
 The load order in `index.html` matters. All files share one scope, so a new top-level name must not reuse one
 from another file. Set `window.__mondayStub` before the scripts load to run the app against a fake monday.
+
+## monday.com API version
+
+All monday.com calls use API version **2026-07**, the same as the n8n workflows (handover document, Section 9.1).
+It is set in `js/prc-monday-api.js` (`const API_VERSION = '2026-07';`) and sent on every call. There is no
+fallback to older versions: if monday refuses the version, the error is shown instead of the app quietly
+switching versions.
+
+To move to a newer API version, change `API_VERSION` in `js/prc-monday-api.js`, test on a test board, and release.
 
 ## Deploying
 
