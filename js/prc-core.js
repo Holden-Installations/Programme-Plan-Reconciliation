@@ -4,8 +4,15 @@
 'use strict';
 
 const APP_NAME = 'Plan Reconciliation';
-const APP_VERSION = 'v1 - build 2026-12-07a';
+const APP_VERSION = 'v1 - build 2026-12-11a';
 const monday = window.__mondayStub || (window.mondaySdk ? window.mondaySdk() : null);
+// Error monitoring lives in js/monitoring.js (loaded first in the page head).
+// If that file ever fails to load, these do-nothing stand-ins keep the app working.
+// Test runs with window.__mondayStub report nothing, so they never reach the support board.
+const AM = (!window.__mondayStub && window.AppMonitoring) || {
+  attach() {}, wrapApiCall(p) { return p; }, reportApiFailure(e) { return e; }, reportLoadFailure() {}, report() {}
+};
+if (monday) AM.attach(monday);
 const $app = document.getElementById('app');
 const PAGE = 200;
 const ROW_LIMIT = 300;

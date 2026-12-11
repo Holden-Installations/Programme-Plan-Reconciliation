@@ -68,6 +68,7 @@ async function init() {
     S.phase = 'ready';
     render();
   } catch (e) {
+    if (monday) AM.reportLoadFailure(e, "Couldn't load Plan Reconciliation");
     S.fatal = e; S.phase = 'error'; log('error', errText(e)); render();
   }
 }
@@ -84,7 +85,7 @@ async function refresh() {
     if (!S.planSource || S.planSource.kind === 'monday') { setBusy('Reading the plan file', null); await loadPlanFromMonday(false); }
     recompute(); S.loadedAt = new Date();
     toast('ok', 'The board and plan file were read again.');
-  } catch (e) { toast('err', errText(e), e.hint, e.detail); log('error', errText(e)); }
+  } catch (e) { AM.reportLoadFailure(e, "Couldn't refresh"); toast('err', errText(e), e.hint, e.detail); log('error', errText(e)); }
   finally { S.refreshing = false; setBusy(null); render(); }
 }
 async function useFile(file) {

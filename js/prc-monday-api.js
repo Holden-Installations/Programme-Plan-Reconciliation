@@ -41,9 +41,10 @@ async function gql(query, variables, label) {
     const retry = retrySeconds(res, thrown);
     if (retry) { log('info', `${label}: waiting ${retry + 1} seconds before trying again.`); await sleep((retry + 1) * 1000); continue; }
     const msg = errs.map(e => (e && e.message) ? e.message : (typeof e === 'string' ? e : JSON.stringify(e))).join(' | ');
-    throw new AppError(`${label} failed. ${msg.slice(0, 400)}`, { hint: hintFor(last), detail: last });
+    // Retries are used up: report once to the support board, then show the error.
+    throw AM.reportApiFailure(new AppError(`${label} failed. ${msg.slice(0, 400)}`, { hint: hintFor(last), detail: last }));
   }
-  throw new AppError(`${label} kept failing after several tries.`, { detail: last });
+  throw AM.reportApiFailure(new AppError(`${label} kept failing after several tries.`, { detail: last }));
 }
 
 // ---------- storage (monday instance storage with a browser fallback)
