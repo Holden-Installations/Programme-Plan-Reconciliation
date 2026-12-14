@@ -1,16 +1,15 @@
 /* Plan Reconciliation — prc-load.js
- * Start-up, refresh, choosing a file, and saving settings.
+ * Start-up, the check for a newer file, refresh, choosing a file, and saving settings.
  */
 'use strict';
 
 // ---------- recompute and load
 function recompute() {
-  if (!S.plan || !S.board) { S.result = null; return; }
+  if (!S.plan || !S.board || !S.model) { S.result = null; return; }
   const cfg = S.cfgNow = effectiveCfg();
-  const model = buildBoardModel(S.rawItems, cfg);
+  const model = S.model;
   const t0 = Date.now();
   S.result = reconcile(S.plan, model, cfg);
-  S.model = model;
   log('info', `Compared ${S.result.stats.tasks} tasks with ${model.items.length} board items in ${Date.now() - t0} ms: ${S.result.stats.ok} match, ${S.result.stats.diff} differ, ${S.result.stats.missing} missing.`);
 }
 function setBusy(text, frac) { S.busy = text ? { text, frac: frac == null ? null : frac } : null; if (S.phase === 'ready') render(); }
@@ -31,14 +30,14 @@ async function loadBoard() {
   const ids = wantedColIds(cfg);
   await step('Reading the board items', async () => {
     const r = await fetchBoardItems(S.boardId, ids, n => setBusy(`Reading board items: ${n}`, null));
-    S.rawItems = r.items; S.hier = r.hier; S.fetchedCols = ids.join(',');
+    S.model = buildBoardModel(r.items, cfg); S.hier = r.hier; S.fetchedKey = colsKey(cfg);
   });
 }
 async function loadPlanFromMonday(force) {
   const cfg = effectiveCfg();
   S.planError = null;
   try {
-    if (!S.portfolio || force) S.portfolio = await step('Finding the Projects item', () => findPortfolioItem(buildBoardModel(S.rawItems, cfg), cfg));
+    if (!S.portfolio || force) S.portfolio = await step('Finding the Projects item', () => findPortfolioItem(S.model, cfg));
     S.assets = await step('Finding the XML file', () => loadAssets(S.portfolio, cfg));
     const pick = S.assets.find(a => a.id === cfg.assetId) || S.assets[0];
     S.assetPicked = pick;
@@ -47,7 +46,7 @@ async function loadPlanFromMonday(force) {
     S.planSource = { kind: 'monday', name: pick.name, uploaded: pick.created_at, size: pick.file_size };
   } catch (e) {
     S.planError = e;
-    log('warn', 'The plan file was not loaded: ' + errText(e));
+    log('warn', 'The XML file was not loaded: ' + errText(e));
     if (!S.planSource || S.planSource.kind === 'monday') { S.plan = null; S.planSource = null; }
   }
 }
@@ -59,6 +58,19 @@ async function init() {
     S.boardId = ctx.boardId || (ctx.boardIds || [])[0];
     if (!S.boardId) throw new AppError('The view context has no board ID.', { hint: 'Open the view from a board.' });
     S.settings = await step('Reading saved settings', () => kvGet('settings')) || null;
+    const cached = await step('Reading saved data', readCache);
+    if (cached && cached.boardId === String(S.boardId)) {
+      S.board = cached.board; S.detected = detectColumns(S.board.columns);
+      const cf = effectiveCfg();
+      if (cf.cols.msid && colsKey(cf) === cached.key) {
+        applyCache(cached); recompute();
+        log('info', `Showing the data saved at ${cached.savedAt}.`);
+        S.busy = null; S.phase = 'ready'; render();
+        await checkForNewFile();
+        return;
+      }
+      log('info', 'The saved data does not match the current settings, so the board is read again.');
+    }
     await loadBoard();
     await loadPlanFromMonday(true);
     { const c = effectiveCfg(); S.portfolioKey = c.portfolioBoardId + '|' + c.filesColumnId + '|' + c.assetId; }
@@ -67,24 +79,47 @@ async function init() {
     S.busy = null;
     S.phase = 'ready';
     render();
+    await saveCache(); render();
   } catch (e) {
     if (monday) AM.reportLoadFailure(e, "Couldn't load Plan Reconciliation");
     S.fatal = e; S.phase = 'error'; log('error', errText(e)); render();
   }
 }
-async function refresh() {
+async function checkForNewFile() {
+  const cfg = effectiveCfg();
+  if (cfg.autoCheck === false) { log('info', 'Checking for a new file is turned off.'); return; }
+  if (!S.portfolio || !S.portfolio.filesColumn) return;
+  S.checking = true; S.checkError = null; render();
+  let changed = false;
+  try {
+    const xml = await listXmlAssets(S.portfolio, S.portfolio.filesColumn);
+    const pick = xml.find(a => a.id === cfg.assetId) || xml[0], old = S.assetPicked;
+    S.lastChecked = new Date();
+    if (!old) { S.assetPicked = pick; await saveCache(); log('info', 'Noted the file currently attached in monday as the starting point.'); }
+    else changed = old.id !== pick.id || String(old.created_at) !== String(pick.created_at) || Number(old.file_size) !== Number(pick.file_size);
+    log('info', changed ? `A new file was found: ${pick.name}.` : 'No new file was found.');
+  } catch (e) { S.checkError = errText(e); log('warn', 'The check for a new file failed: ' + errText(e)); }
+  S.checking = false; render();
+  if (changed) await refresh('A new XML file was found on the Projects board, so the data was read again.', true);
+}
+async function refresh(reason, replacePlan) {
   if (S.refreshing) return;
   S.refreshing = true;
   try {
     setBusy('Reading the board', null);
     S.board = await fetchBoardMeta(S.boardId);
     S.detected = detectColumns(S.board.columns);
-    const ids = wantedColIds(effectiveCfg());
+    const cfg = effectiveCfg(), ids = wantedColIds(cfg);
     const r = await fetchBoardItems(S.boardId, ids, n => setBusy(`Reading board items: ${n}`, null));
-    S.rawItems = r.items; S.hier = r.hier; S.fetchedCols = ids.join(',');
-    if (!S.planSource || S.planSource.kind === 'monday') { setBusy('Reading the plan file', null); await loadPlanFromMonday(false); }
-    recompute(); S.loadedAt = new Date();
-    toast('ok', 'The board and plan file were read again.');
+    S.model = buildBoardModel(r.items, cfg); S.hier = r.hier; S.fetchedKey = colsKey(cfg);
+    let stash = null;
+    if (replacePlan && S.planSource && S.planSource.kind !== 'monday') { stash = { plan: S.plan, src: S.planSource }; S.plan = null; S.planSource = null; }
+    if (!S.planSource || S.planSource.kind === 'monday') { setBusy('Reading the XML file', null); await loadPlanFromMonday(false); }
+    S.pendingFile = null;
+    if (stash && !S.plan) { S.plan = stash.plan; S.planSource = stash.src; S.pendingFile = S.assetPicked ? S.assetPicked.name : 'the new file'; S.planError = null; }
+    recompute(); S.loadedAt = new Date(); S.fromCache = false;
+    await saveCache();
+    toast('ok', typeof reason === 'string' ? reason : 'The board and XML file were read again.');
   } catch (e) { AM.reportLoadFailure(e, "Couldn't refresh"); toast('err', errText(e), e.hint, e.detail); log('error', errText(e)); }
   finally { S.refreshing = false; setBusy(null); render(); }
 }
@@ -96,27 +131,30 @@ async function useFile(file) {
     await sleep(20);
     S.plan = parsePlan(text, file.name);
     S.planSource = { kind: 'upload', name: file.name, size: file.size };
-    S.planError = null;
+    S.planError = null; S.pendingFile = null;
     recompute();
+    await saveCache();
     toast('ok', `Compared the board with ${file.name}.`);
   } catch (e) { toast('err', errText(e), e.hint, e.detail); log('error', errText(e)); }
   finally { setBusy(null); render(); }
 }
 async function useMondayFile() {
-  S.planSource = null; S.plan = null; setBusy('Reading the plan file', null);
-  try { await loadPlanFromMonday(true); recompute(); } finally { setBusy(null); render(); }
+  S.planSource = null; S.plan = null; setBusy('Reading the XML file', null);
+  try { await loadPlanFromMonday(true); recompute(); await saveCache(); } finally { setBusy(null); render(); }
 }
 async function saveSettings(next) {
   S.settings = next;
   await kvSet('settings', next);
   const cfg = effectiveCfg(), ids = wantedColIds(cfg);
+  let reread = false;
   try {
-    if (ids.join(',') !== S.fetchedCols) { setBusy('Reading the board', null); const r = await fetchBoardItems(S.boardId, ids, n => setBusy(`Reading board items: ${n}`, null)); S.rawItems = r.items; S.fetchedCols = ids.join(','); }
+    if (colsKey(cfg) !== S.fetchedKey) { setBusy('Reading the board', null); const r = await fetchBoardItems(S.boardId, ids, n => setBusy(`Reading board items: ${n}`, null)); S.model = buildBoardModel(r.items, cfg); S.hier = r.hier; S.fetchedKey = colsKey(cfg); reread = true; }
     const key = cfg.portfolioBoardId + '|' + cfg.filesColumnId + '|' + cfg.assetId;
-    if ((!S.planSource || S.planSource.kind === 'monday') && S.portfolioKey !== key) { setBusy('Reading the plan file', null); S.portfolio = null; await loadPlanFromMonday(true); }
+    if ((!S.planSource || S.planSource.kind === 'monday') && S.portfolioKey !== key) { setBusy('Reading the XML file', null); S.portfolio = null; await loadPlanFromMonday(true); reread = true; }
     S.portfolioKey = key;
     recompute();
-    toast('ok', 'Settings saved.');
+    if (reread) { S.fromCache = false; await saveCache(); }
+    toast('ok', 'Your settings were saved.');
   } catch (e) { toast('err', errText(e), e.hint, e.detail); }
   finally { setBusy(null); render(); }
 }

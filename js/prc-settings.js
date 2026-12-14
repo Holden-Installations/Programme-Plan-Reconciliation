@@ -26,7 +26,7 @@ const COMPARE_DEFS = [
   { key: 'constraint', label: 'Constraints', needs: ['ctype', 'cdate'], anyNeeds: true, help: 'Constraint type and date. A blank board type counts as As soon as possible.' }
 ];
 function defaultSettings() {
-  return { cols: {}, compare: { name: true, dates: true, duration: true, percent: true, parent: true, preds: true, mode: true, constraint: true }, tolDays: 0, portfolioBoardId: '', filesColumnId: '', assetId: '' };
+  return { cols: {}, compare: { name: true, dates: true, duration: true, percent: true, parent: true, preds: true, mode: true, constraint: true }, tolDays: 0, portfolioBoardId: '', filesColumnId: '', assetId: '', autoCheck: true };
 }
 function detectColumns(columns) {
   const out = {};
@@ -41,7 +41,7 @@ function detectColumns(columns) {
 }
 function effectiveCfg() {
   const base = defaultSettings(), saved = S.settings || {};
-  const cfg = { cols: Object.assign({}, S.detected || {}), compare: Object.assign({}, base.compare, saved.compare || {}), tolDays: saved.tolDays != null ? saved.tolDays : base.tolDays, portfolioBoardId: saved.portfolioBoardId || '', filesColumnId: saved.filesColumnId || '', assetId: saved.assetId || '' };
+  const cfg = { cols: Object.assign({}, S.detected || {}), compare: Object.assign({}, base.compare, saved.compare || {}), tolDays: saved.tolDays != null ? saved.tolDays : base.tolDays, portfolioBoardId: saved.portfolioBoardId || '', filesColumnId: saved.filesColumnId || '', assetId: saved.assetId || '', autoCheck: saved.autoCheck !== false };
   for (const k of Object.keys(saved.cols || {})) if (saved.cols[k] !== undefined && saved.cols[k] !== null) cfg.cols[k] = saved.cols[k];
   // drop saved columns that no longer exist on the board
   const ids = new Set(((S.board && S.board.columns) || []).map(c => c.id));

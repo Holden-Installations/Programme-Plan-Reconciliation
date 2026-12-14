@@ -53,8 +53,7 @@ async function kvGet(key) {
     try {
       const r = await withTimeout(monday.storage.instance.getItem(key), 5000, 'Reading saved settings');
       const v = r && r.data && r.data.value;
-      if (v == null || v === '') return null;
-      try { return typeof v === 'string' ? JSON.parse(v) : v; } catch (_) { return null; }
+      if (v != null && v !== '') { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch (_) { return null; } }
     } catch (e) { log('warn', 'monday storage is not available, using this browser instead: ' + errText(e)); S.storageMode = 'browser'; }
   }
   try { const v = localStorage.getItem('prc:' + S.boardId + ':' + key); return v ? JSON.parse(v) : null; } catch (_) { return null; }
@@ -62,8 +61,21 @@ async function kvGet(key) {
 async function kvSet(key, val) {
   const str = JSON.stringify(val);
   if (S.storageMode === 'monday' && monday && monday.storage) {
-    try { await withTimeout(monday.storage.instance.setItem(key, str), 5000, 'Saving settings'); return; }
-    catch (e) { log('warn', 'monday storage is not available, saving in this browser instead: ' + errText(e)); S.storageMode = 'browser'; }
+    try {
+      const r = await withTimeout(monday.storage.instance.setItem(key, str), 8000, 'Saving settings');
+      const bad = r && r.data && r.data.success === false;
+      if (!bad) return true;
+      log('warn', 'monday storage refused to save "' + key + '" (' + str.length + ' characters): ' + JSON.stringify(r.data).slice(0, 200));
+      S.storageMode = 'browser';
+    } catch (e) { log('warn', 'monday storage is not available, saving in this browser instead: ' + errText(e)); S.storageMode = 'browser'; }
   }
-  try { localStorage.setItem('prc:' + S.boardId + ':' + key, str); } catch (_) { /* ignore */ }
+  try { localStorage.setItem('prc:' + S.boardId + ':' + key, str); return true; } catch (e) { log('warn', 'This browser would not save "' + key + '": ' + errText(e)); return false; }
+}
+
+async function kvDel(key) {
+  if (S.storageMode === 'monday' && monday && monday.storage) {
+    try { await withTimeout(monday.storage.instance.deleteItem(key), 5000, 'Clearing saved data'); return; }
+    catch (e) { log('warn', 'monday storage is not available, clearing this browser instead: ' + errText(e)); S.storageMode = 'browser'; }
+  }
+  try { localStorage.removeItem('prc:' + S.boardId + ':' + key); } catch (_) { /* ignore */ }
 }

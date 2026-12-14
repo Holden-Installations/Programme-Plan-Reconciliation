@@ -4,7 +4,7 @@
 'use strict';
 
 const APP_NAME = 'Plan Reconciliation';
-const APP_VERSION = 'v1 - build 2026-12-11a';
+const APP_VERSION = 'v5 - build 2026-12-14a';
 const monday = window.__mondayStub || (window.mondaySdk ? window.mondaySdk() : null);
 // Error monitoring lives in js/monitoring.js (loaded first in the page head).
 // If that file ever fails to load, these do-nothing stand-ins keep the app working.
@@ -15,14 +15,16 @@ const AM = (!window.__mondayStub && window.AppMonitoring) || {
 if (monday) AM.attach(monday);
 const $app = document.getElementById('app');
 const PAGE = 200;
+const CACHE_V = 1;
+const CHUNK = 60000;
 const ROW_LIMIT = 300;
 
 const S = {
   phase: 'loading', steps: [], tab: 'overview', log: [], storageMode: 'monday',
-  boardId: null, board: null, rawItems: [], plan: null, planSource: null, planError: null,
+  boardId: null, board: null, model: null, plan: null, planSource: null, planError: null,
   portfolio: null, assets: [], result: null, cfg: null, busy: null, loadedAt: null, fatal: null,
-  filters: { field: '', phase: '', q: '' }, limits: { diffs: ROW_LIMIT, missing: ROW_LIMIT, extra: ROW_LIMIT, unlinked: ROW_LIMIT },
-  toast: null, fetchedCols: ''
+  filters: { field: '', phase: '', q: '', poss: '', xq: '' }, sort: { diffs: { k: 'wbs', d: 1 }, missing: { k: 'wbs', d: 1 }, extra: { k: 'name', d: 1 }, unlinked: { k: 'name', d: 1 }, dupes: { k: 'wbs', d: 1 } }, limits: { diffs: ROW_LIMIT, missing: ROW_LIMIT, extra: ROW_LIMIT, unlinked: ROW_LIMIT },
+  toast: null, fetchedKey: '', savedAt: null, lastChecked: null, checking: false
 };
 
 // ---------- small helpers
@@ -46,6 +48,7 @@ function fmtDateTime(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(iso || '');
   return m ? `${fmtDate(iso)} ${m[4]}:${m[5]}` : fmtDate(iso);
 }
+function fmtLocal(d, timeOnly) { const p = n => String(n).padStart(2, '0'), t = `${p(d.getHours())}:${p(d.getMinutes())}`; return timeOnly ? t : `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`; }
 const dateOnly = s => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(s || ''); return m ? m[1] : ''; };
 const utcDay = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso); return Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000; };
 const dayDiff = (a, b) => utcDay(a) - utcDay(b);

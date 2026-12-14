@@ -3,19 +3,21 @@
 A monday board view that compares a project board with the project's MS Project XML file and lists every
 difference: names, start and finish dates, durations, % complete, parent tasks, dependencies, scheduling mode
 and constraints. It reads the XML file attached to the project's item on the Projects board, or a file chosen
-from your computer, and can download the differences as a CSV report.
+from your computer, and can download the differences as a CSV report. It saves the last comparison and shows it
+when the view opens, reading the board again only on Refresh or when a newer XML file is attached.
 
 ## Status
 
-- Code taken from the deployed app (**v1 - build 2026-12-07a**) on 10 Dec 2026 and split into the files below.
-  The code is unchanged: checked side by side against the original with a test board and plan file, every
-  screen, the CSV report and the comparison results were identical.
-- **Known issue in the live app:** on load it stops with "Reading the board columns failed. Graphql validation
-  errors". monday rejects the first query (`fetchBoardMeta` in `js/prc-board.js`). The full monday error is
-  under *Details* on that screen or in *Download log*; that text is needed to fix it. The live app sends no API
-  version, so it uses the account default; a change to that default is the most likely cause. This repository
-  now sends a fixed version (2026-07, see below), so check whether the error remains after the next deploy.
-- Not deployed from this repo yet: waiting for collaborator access to the monday app.
+- Code taken from **v5 - build 2026-12-09b** (received 14 Dec 2026) and split into the files below. The code
+  is unchanged: checked side by side against the original with a test board and plan file, every screen,
+  sorting and filters, saved data, the CSV report and the comparison results were identical.
+- **Known issue seen in the live app (v1):** on load it stopped with "Reading the board columns failed. Graphql
+  validation errors". monday rejected the first query (`fetchBoardMeta` in `js/prc-board.js`). That query is
+  the same in v5. This repository now sends a fixed API version (2026-07), so check whether the error remains
+  after the first deploy. The full monday error is under *Details* on that screen or in
+  *Download log*; that text is needed to fix it. The live app sent no API version, so it used the account default.
+- Repository changes on top of that version (build **v5 - build 2026-12-14a**): the API version is fixed to
+  2026-07 and errors are reported through `js/monitoring.js` (both below).
 
 ## Files
 
@@ -25,12 +27,14 @@ from your computer, and can download the differences as a CSV report.
 | `css/prc-styles.css` | All styles |
 | `js/vendor/monday-sdk-js-0.5.9.min.js` | The monday SDK, exactly as bundled in the deployed app |
 | `js/prc-core.js` | App name and version, screen state, small helpers |
+| `js/monitoring.js` | Error monitoring (loaded first) |
 | `js/prc-monday-api.js` | monday API calls (fixed API version, retries) and saved settings |
+| `js/prc-cache.js` | Saved data: the last comparison, compressed, kept in monday storage |
 | `js/prc-settings.js` | Column mapping, what to compare, column auto-detection |
 | `js/prc-board.js` | Board and items, the linked Projects item, downloading the XML file |
 | `js/prc-plan-xml.js` | Reading the MS Project XML export |
 | `js/prc-reconcile.js` | The comparison itself |
-| `js/prc-load.js` | Start-up, refresh, choosing a file, saving settings |
+| `js/prc-load.js` | Start-up, check for a newer file, refresh, choosing a file, saving settings |
 | `js/prc-views.js` | Every screen |
 | `js/prc-export.js` | CSV report and downloads |
 | `js/prc-app.js` | Clicks, inputs, drag and drop, test hook, start-up (loaded last) |
@@ -47,15 +51,19 @@ switching versions.
 
 To move to a newer API version, change `API_VERSION` in `js/prc-monday-api.js`, test on a test board, and release.
 
+## Error monitoring
+
+`js/monitoring.js` is loaded first (same file as the Leadership report). Failed monday calls are reported once
+after their retries are used up, and load failures are reported with a short label. If the file fails to load,
+do-nothing stand-ins in the app keep it working.
+
 ## Deploying
 
-`.github/workflows/deploy.yml` uses Holden's shared monday deploy workflow, but **only runs when started by
-hand** (Actions tab > Plan Reconciliation CI/CD > Run workflow). Pushes to `main` do not deploy.
+Every push to `main` deploys automatically through `.github/workflows/deploy.yml`, which uses Holden's shared
+monday deploy workflow (`Holden-Installations/shared-workflows`). Pull requests into `main` run the same checks.
+It can also be started by hand from the Actions tab.
 
-Before the first deploy:
-1. Set `app_id` in `deploy.yml` to the Plan Reconciliation app id from the monday developer centre.
-2. The `MONDAY_API_TOKEN` organisation secret's user must be a collaborator on the app.
-3. To deploy on every push, add the `push` and `pull_request` triggers described at the top of `deploy.yml`.
+- `app_id` in `deploy.yml` must be the Plan Reconciliation app id from the monday developer centre.
+- The `MONDAY_API_TOKEN` organisation secret is used; its monday user must be a collaborator on the app.
 
-When you change a file, bump `APP_VERSION` in `js/prc-core.js` and the `?v=` stamp in `index.html`
-(currently `20261210`) so browsers fetch the new copy.
+When you change a file, bump `APP_VERSION` in `js/prc-core.js` and the `?v=` stamp in `index.html` (currently `20261214`) so browsers fetch the new copy.

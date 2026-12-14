@@ -11,10 +11,10 @@ function download(name, text, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 function reportCsv() {
-  const r = S.result, rows = [['Type', 'WBS', 'Task', 'MS Project ID', 'Field', 'On the board', 'In the plan file', 'Board item ID']];
-  for (const x of r.findings) rows.push([x.kind === 'dupe' ? 'Repeated ID' : 'Difference', x.wbs, x.name, x.uid, FIELD_LABEL[x.field] || x.field, x.boardVal, x.planVal, x.itemId]);
-  for (const x of r.missing) rows.push(['Missing on the board', x.wbs, x.name, x.uid, '', '', x.start ? x.start + ' to ' + x.finish : '', x.possible ? x.possible.id : '']);
-  for (const it of r.orphans) rows.push(['Not in the plan file', '', it.name, it.msid, '', it.from ? it.from + ' to ' + it.to : '', '', it.id]);
+  const r = S.result, rows = [['Type', 'WBS', 'Task', 'MS Project ID', 'Field', 'On the board', 'In the XML file', 'Board item ID']];
+  for (const x of r.findings) rows.push([x.kind === 'dupe' ? 'Duplicate ID' : 'Difference', x.wbs, x.name, x.uid, FIELD_LABEL[x.field] || x.field, x.boardVal, x.planVal, x.itemId]);
+  for (const x of r.missing) rows.push(['Task not on the board', x.wbs, x.name, x.uid, '', '', x.start ? x.start + ' to ' + x.finish : '', x.possible ? x.possible.id : '']);
+  for (const it of r.orphans) rows.push(['Board item not in the XML file', '', it.name, it.msid, '', it.from ? it.from + ' to ' + it.to : '', '', it.id]);
   return '﻿' + rows.map(r2 => r2.map(csvCell).join(',')).join('\r\n');
 }
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };

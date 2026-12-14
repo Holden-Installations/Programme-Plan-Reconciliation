@@ -10,16 +10,17 @@ async function fetchBoardMeta(boardId) {
   if (!b) throw new AppError('The board was not returned by monday.', { hint: 'Check that you can open this board.' });
   return b;
 }
-function itemsQuery(h) {
-  return `query($ids:[ID!],$cursor:String,$cols:[String!]){ boards(ids:$ids${h ? ', hierarchy_types:[classic, multi_level]' : ''}){ items_page(limit:${PAGE}, cursor:$cursor${h ? ', hierarchy_scope_config:"allItems"' : ''}){ cursor items{ id name group{ id title } parent_item{ id } column_values(ids:$cols, capabilities:[CALCULATED]){ id text value type ... on TimelineValue{ from to } ... on DependencyValue{ linked_item_ids } ... on TextValue{ text value } } } } } }`;
+function itemsQuery(h, rel) {
+  return `query($ids:[ID!],$cursor:String,$cols:[String!]){ boards(ids:$ids${h ? ', hierarchy_types:[classic, multi_level]' : ''}){ items_page(limit:${PAGE}, cursor:$cursor${h ? ', hierarchy_scope_config:"allItems"' : ''}){ cursor items{ id name group{ id title } parent_item{ id } column_values(ids:$cols, capabilities:[CALCULATED]){ id text value type ... on TimelineValue{ from to } ... on DependencyValue{ linked_item_ids }${rel ? ' ... on BoardRelationValue{ linked_item_ids }' : ''} ... on TextValue{ text value } } } } } }`;
 }
 async function fetchBoardItems(boardId, colIds, onProgress) {
-  let hier = true, cursor = null, items = [], pages = 0;
+  let hier = true, rel = true, cursor = null, items = [], pages = 0;
   for (;;) {
     let d;
     try {
-      d = await gql(itemsQuery(hier), { ids: [String(boardId)], cursor, cols: colIds }, `Reading board items (page ${pages + 1})`);
+      d = await gql(itemsQuery(hier, rel), { ids: [String(boardId)], cursor, cols: colIds }, `Reading board items (page ${pages + 1})`);
     } catch (e) {
+      if (rel && pages === 0 && /BoardRelationValue/i.test(e.detail || e.message)) { log('warn', 'This API version does not accept the board relation fragment. Reading the link column from its value instead.'); rel = false; continue; }
       if (hier && pages === 0 && /hierarch/i.test(e.detail || e.message)) { log('warn', 'This API version does not accept the multi-level arguments. Reading top-level items only.'); hier = false; continue; }
       throw e;
     }
@@ -58,36 +59,66 @@ function buildBoardModel(raw, cfg) {
     }
     o.mode = text(c.mode); o.ctype = text(c.ctype); o.cdate = dateOnly(text(c.cdate));
     o.rel = [];
-    if (c.relation && cols[c.relation]) { const j = parseJson(cols[c.relation].value); if (j && Array.isArray(j.linkedPulseIds)) o.rel = j.linkedPulseIds.map(p => String(p.linkedPulseId)); }
+    if (c.relation && cols[c.relation]) {
+      const x = cols[c.relation], j = parseJson(x.value);
+      if (Array.isArray(x.linked_item_ids) && x.linked_item_ids.length) o.rel = x.linked_item_ids.map(String);
+      else if (j && Array.isArray(j.linkedPulseIds)) o.rel = j.linkedPulseIds.map(p => String(p.linkedPulseId));
+    }
     return o;
   });
   return { items };
 }
 
 // ---------- the Projects (portfolio) board and its file
+const filesBoardCache = new Map();
+async function boardHasFiles(boardId) {
+  if (filesBoardCache.has(boardId)) return filesBoardCache.get(boardId);
+  const d = await gql('query($ids:[ID!]){ boards(ids:$ids){ id name columns{ id title type } } }', { ids: [String(boardId)] }, 'Reading the Projects board columns');
+  const b = d.boards && d.boards[0];
+  const r = b ? { name: b.name, files: (b.columns || []).some(c => c.type === 'file') } : null;
+  filesBoardCache.set(boardId, r);
+  return r;
+}
+async function discoverProjectsBoards() {
+  const found = [];
+  for (let page = 1; page <= 6; page++) {
+    const d = await gql('query($page:Int){ boards(limit:100, page:$page, state:active, order_by:used_at){ id name } }', { page }, `Looking for the Projects board (page ${page})`);
+    const list = d.boards || [];
+    for (const b of list) if (/^projects$/i.test(normName(b.name))) found.push(String(b.id));
+    if (list.length < 100) break;
+  }
+  return found;
+}
 async function findPortfolioItem(boardModel, cfg) {
+  const tried = [];
   // 1. the board relation column on the project board
   const tally = new Map();
   for (const it of boardModel.items) for (const id of it.rel) tally.set(id, (tally.get(id) || 0) + 1);
-  let itemId = null;
-  if (tally.size) { itemId = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0][0]; log('info', `The link column points at Projects item ${itemId}.`); }
-  if (itemId) {
-    const d = await gql('query($ids:[ID!]){ items(ids:$ids){ id name board{ id name } } }', { ids: [itemId] }, 'Reading the linked Projects item');
-    const it = d.items && d.items[0];
-    if (it) return { itemId: String(it.id), name: it.name, boardId: String(it.board.id), boardName: it.board.name, via: 'the link column' };
-    log('warn', 'The linked Projects item could not be read. Trying the name match instead.');
+  const relCol = cfg.cols.relation && (S.board.columns.find(c => c.id === cfg.cols.relation) || {}).title;
+  tried.push(relCol ? `Link column "${relCol}": ${tally.size} different linked item${tally.size === 1 ? '' : 's'} found on ${boardModel.items.length} board items.` : 'No board relation column was detected on this board.');
+  const ids = Array.from(tally.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
+  if (ids.length) {
+    const d = await gql('query($ids:[ID!]){ items(ids:$ids){ id name board{ id name } } }', { ids }, 'Reading the linked items');
+    for (const it of d.items || []) {
+      const hf = await boardHasFiles(String(it.board.id));
+      if (hf && hf.files) return { itemId: String(it.id), name: it.name, boardId: String(it.board.id), boardName: it.board.name, via: 'the link column' };
+      tried.push(`The link column points at "${it.name}" on the board "${it.board.name}", which has no files column.`);
+    }
   }
-  // 2. match by name on a chosen portfolio board
-  if (cfg.portfolioBoardId) {
-    const want = normName(S.board.name).toLowerCase();
-    const d = await gql('query($ids:[ID!],$t:CompareValue!){ boards(ids:$ids){ id name items_page(limit:100, query_params:{rules:[{column_id:"name", compare_value:$t, operator:contains_text}]}){ items{ id name } } } }', { ids: [String(cfg.portfolioBoardId)], t: [S.board.name.slice(0, 60)] }, 'Searching the Projects board by name');
+  // 2. match the board name against item names on the Projects board
+  const want = normName(S.board.name).toLowerCase();
+  let boardIds = [];
+  if (cfg.portfolioBoardId) boardIds = [String(cfg.portfolioBoardId)];
+  else { boardIds = await discoverProjectsBoards(); tried.push(boardIds.length ? `Boards named "Projects": ${boardIds.join(', ')}.` : 'No board named "Projects" was found.'); }
+  for (const bid of boardIds) {
+    const d = await gql('query($ids:[ID!],$t:CompareValue!){ boards(ids:$ids){ id name items_page(limit:100, query_params:{rules:[{column_id:"name", compare_value:$t, operator:contains_text}]}){ items{ id name } } } }', { ids: [bid], t: [S.board.name.slice(0, 60)] }, 'Searching the Projects board by name');
     const b = d.boards && d.boards[0];
-    if (!b) throw new AppError(`The Projects board ${cfg.portfolioBoardId} was not found.`, { hint: 'Check the board ID in Settings.' });
+    if (!b) { tried.push(`Board ${bid} was not returned.`); continue; }
     const hit = (b.items_page.items || []).find(i => normName(i.name).toLowerCase() === want);
-    if (hit) return { itemId: String(hit.id), name: hit.name, boardId: String(b.id), boardName: b.name, via: 'a name match' };
-    throw new AppError(`No item on the board "${b.name}" is named "${S.board.name}".`, { hint: 'Name the Projects item exactly like this board, or link the two with a board relation column.' });
+    if (hit) return { itemId: String(hit.id), name: hit.name, boardId: String(b.id), boardName: b.name, via: 'a name match on the board "' + b.name + '"' };
+    tried.push(`No item on "${b.name}" is named "${S.board.name}".`);
   }
-  throw new AppError('This board is not linked to a Projects item.', { hint: 'Add a board relation column that links each item to its Projects item, or enter the Projects board ID in Settings so the app can match by board name.' });
+  throw new AppError('This board could not be matched to an item on the Projects board.', { hint: 'Name the Projects item exactly like this board, or enter the Projects board ID in Settings.', detail: tried.join('\n') });
 }
 async function loadAssets(portfolio, cfg) {
   const bd = await gql('query($ids:[ID!]){ boards(ids:$ids){ id name columns{ id title type } } }', { ids: [portfolio.boardId] }, 'Reading the Projects board columns');
@@ -97,6 +128,10 @@ async function loadAssets(portfolio, cfg) {
   let fc = fileCols.find(c => c.id === cfg.filesColumnId) || fileCols.find(c => /^files?$/i.test(c.title)) || fileCols[0];
   if (!fc) throw new AppError('The Projects board has no files column.', { hint: 'Add a files column and attach the MS Project XML file to the project item.' });
   portfolio.filesColumn = fc;
+  return listXmlAssets(portfolio, fc);
+}
+async function listXmlAssets(portfolio, fc) {
+  if (typeof fc === 'string') fc = (portfolio.fileCols || []).find(c => c.id === fc) || { id: fc, title: 'Files' };
   const d = await gql(`query($ids:[ID!]){ items(ids:$ids){ id name assets(column_ids:${JSON.stringify([fc.id])}){ id name url public_url file_extension file_size created_at } } }`, { ids: [portfolio.itemId] }, 'Reading the files on the Projects item');
   const it = d.items && d.items[0];
   const all = (it && it.assets) || [];
