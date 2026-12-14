@@ -21,8 +21,8 @@ jobs:
   pipeline:
     uses: Holden-Installations/shared-workflows/.github/workflows/monday-deploy.yml@main
     with:
-      app_id: 'REPLACE_WITH_APP_ID'          # the Plan Reconciliation app id from the monday developer centre
-      app_name: 'Plan Reconciliation'
+      app_id: '12980003'          # the Plan Reconciliation app id from the monday developer centre
+      app_name: 'Programme Reconciliation'
       multi_folder: true
     secrets:
       MONDAY_API_TOKEN: ${{ secrets.MONDAY_API_TOKEN }}
